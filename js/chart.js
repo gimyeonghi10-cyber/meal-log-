@@ -1,10 +1,12 @@
 /* ==========================================================================
    chart.js — 직접 그리는 SVG 선 그래프
    · 이중 Y축(칼로리/몸무게) 또는 따로 보기
-   · 점을 x 위치(ratio)로 배치한다. 주간은 칸 가운데, 월간·연간은 날짜 간격 비율.
+   · 점을 x 위치(ratio)로 배치한다. 주간은 칸 가운데, 월간은 날짜 간격 비율,
+     연간은 1월~12월을 같은 폭의 12칸 가운데에 놓는다.
    · 꼭짓점 수치 라벨은 점이 많으면 간격을 벌려(자동 stride) 겹치지 않게 하고,
      선택한 점·최고·최저는 항상 남긴다. 라벨끼리 부딪히면 자동으로 비켜 놓는다.
    · 점을 가리키면 툴팁, 누르면 opts.onPick 으로 그날 정보를 넘긴다.
+     연간의 점(kind: 'month')은 그달의 평균과 요약을 넘긴다.
    ========================================================================== */
 (function (global) {
   'use strict';
@@ -190,10 +192,13 @@
       };
       const xOf = (i) => padL + ratioOf(i) * plotW;
       const selectedIdx = o.selected ? points.findIndex((p) => p.date === o.selected) : -1;
+      // 연간(월별 평균)은 달 사이가 비어 있는 것이 정상이라, 점 사이를 점선으로 잇거나
+      // 면적을 칠하지 않는다 — 없는 달을 기록이 있는 것처럼 보이게 하지 않기 위해서.
+      const monthly = points.length > 0 && points.every((p) => p.kind === 'month');
 
       const panelCtx = {
         points, width, goal, kcalScale, weightScale: wScale, hasKcal, hasWeight,
-        isNarrow, padL, padR, plotW, xOf, th, selectedIdx, roomy, expanded,
+        isNarrow, padL, padR, plotW, xOf, th, selectedIdx, roomy, expanded, monthly,
       };
       panels.forEach((panel) => {
         markup += this._panelMarkup(Object.assign({ panel }, panelCtx, { height: panel.height }));
@@ -202,20 +207,24 @@
       const last = panels[panels.length - 1];
       const baseY = last.top + last.height - 24;
 
-      // 세로 구분선 (연간 그래프의 월 경계 등)
+      // 세로 구분선 (주간·월간의 기준선 등)
       (o.dividers || []).forEach((d) => {
         const x = padL + U.clamp(d.ratio, 0, 1) * plotW;
         markup += `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${(panels[0].top + 20).toFixed(1)}"
           y2="${baseY.toFixed(1)}" stroke="${th.grid}" stroke-width="1" stroke-dasharray="2 5"/>`;
       });
 
-      // x축 라벨 — 점이 스스로 tick 여부를 정한다 (월간: 5일 간격, 연간: 매월 1일)
+      // x축 라벨 — 점이 스스로 tick 여부를 정한다 (월간: 5일 간격, 연간: 1월~12월 모두)
+      // 좁은 화면에서 12개월을 모두 적으면 글자가 붙어 버려서, 월별일 때만 '월'을 빼고 숫자로 쓴다
+      // (안내 문구가 '1월부터 12월까지'라고 알려 준다).
+      const tickFs = monthly && isNarrow && points.length >= 12 ? 10 : (isNarrow ? 10 : 11);
       markup += '<g class="chart-x">';
       points.forEach((p, i) => {
         if (p.tick === false) return;
-        const text = p.tickText != null && p.tickText !== '' ? p.tickText : p.label;
+        let text = p.tickText != null && p.tickText !== '' ? p.tickText : p.label;
+        if (monthly && isNarrow) text = String(text).replace('월', '');
         markup += `<text x="${xOf(i).toFixed(1)}" y="${(baseY + 15).toFixed(1)}" text-anchor="middle"
-          font-size="${isNarrow ? 10 : 11}" font-weight="400" fill="${th.axis}">${U.esc(text)}</text>`;
+          font-size="${tickFs}" font-weight="400" fill="${th.axis}">${U.esc(text)}</text>`;
       });
       markup += '</g>';
 
@@ -254,16 +263,24 @@
         guide.setAttribute('y1', panels[0].top + 10);
         guide.setAttribute('y2', baseY);
         guide.style.opacity = '1';
+        const isMonth = p.kind === 'month';
         const diff = p.kcal == null ? null : p.kcal - goal;
         const diffText = diff == null ? ''
           : diff === 0 ? ' · 목표와 같음'
             : diff > 0 ? ` · 목표 +${U.num(diff)} kcal` : ` · 목표 −${U.num(-diff)} kcal`;
+        const countLine = isMonth && p.count != null
+          ? `<span class="chart-tip__note">${p.count}일 기록</span>`
+          : '';
         tip.innerHTML = `<b>${U.esc(p.full || p.label)}</b>
-          <span class="chart-tip__kcal">섭취 ${p.kcal == null ? '기록 없음' : U.num(p.kcal) + ' kcal' + diffText}</span>
-          <span class="chart-tip__weight">몸무게 ${p.weight == null ? '기록 없음' : U.kg(p.weight) + ' kg'}</span>
-          ${p.note ? `<span class="chart-tip__note">메모 ${U.esc(brief(p.note, 34))}</span>` : ''}
-          <span class="chart-tip__hint">눌러서 그날 기록 보기</span>`;
-        tip.style.left = U.clamp(x, 88, width - 88) + 'px';
+          <span class="chart-tip__kcal">${isMonth ? '평균 섭취' : '섭취'} ${p.kcal == null ? '기록 없음' : U.num(p.kcal) + ' kcal' + diffText}</span>
+          <span class="chart-tip__weight">${isMonth ? '평균 몸무게' : '몸무게'} ${p.weight == null ? '기록 없음' : U.kg(p.weight) + ' kg'}</span>
+          ${countLine}
+          ${!isMonth && p.note ? `<span class="chart-tip__note">메모 ${U.esc(brief(p.note, 34))}</span>` : ''}
+          <span class="chart-tip__hint">${isMonth ? '눌러서 그달 요약 보기' : '눌러서 그날 기록 보기'}</span>`;
+        // 툴팁이 차트 밖으로 넘치지 않게 — 실제 툴팁 폭을 재어 좌우를 맞춘다
+        const tw = tip.offsetWidth || Math.min(250, width * 0.72);
+        const half = Math.min(tw, width) / 2;
+        tip.style.left = U.clamp(x, Math.min(half + 4, width / 2), Math.max(width - half - 4, width / 2)) + 'px';
         // 툴팁은 그 점 바로 위에 — 위/아래 끝을 넘지 않게
         const p0 = panels[0];
         const pt = p0.top + 25;
@@ -297,7 +314,7 @@
 
     _panelMarkup(ctx) {
       const { panel, points, width, height, goal, kcalScale, weightScale: wScale,
-        hasKcal, hasWeight, isNarrow, padL, padR, plotW, xOf, th, selectedIdx, expanded } = ctx;
+        hasKcal, hasWeight, isNarrow, padL, padR, plotW, xOf, th, selectedIdx, expanded, monthly } = ctx;
 
       const top = panel.top + 25;
       const bottom = panel.top + height - 24;
@@ -399,7 +416,8 @@
           // 넓은 화면에서만 자리가 남았을 때 조밀한 간격으로 한 번 더
           // (좁은 화면은 두 줄로 쌓이며 지저분해지고, 연간처럼 점이 아주 많으면
           //  한 번에 다 보여 주는 것보다 일정 간격으로 고른 수치가 읽기 좋다)
-          if (!isNarrow && valid.length <= 62) {
+          // 다만 연간(12개)처럼 점이 드문드문하면 좁은 화면에서도 12개월 수치를 다 보여 준다.
+          if ((!isNarrow || points.length <= 12) && valid.length <= 62) {
             let lastX2 = -1e9;
             valid.forEach((pt) => {
               if (ordered.indexOf(pt) >= 0) return;
@@ -436,7 +454,7 @@
       const drawSeries = (pts, color, scale, gradId, dir, labelColor, obstacles, kind) => {
         const valid = pts.filter(Boolean);
 
-        if (gradId && valid.length > 1) {
+        if (gradId && valid.length > 1 && !monthly) {
           let run = [];
           const flush = () => {
             if (run.length > 1) {
@@ -462,7 +480,8 @@
           prevPt = pt;
         });
         // 기록이 빠진 날을 건너는 부분은 점선으로만 이어 흐름을 보여 준다 (값을 채워 넣지 않음)
-        bridges.forEach(([a, b]) => {
+        // 연간(월별)에서는 빈 달을 건너뛰지 않고 선을 끊는다.
+        if (!monthly) bridges.forEach(([a, b]) => {
           out += `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"
             stroke="${color}" stroke-width="1.3" stroke-dasharray="2 4" stroke-opacity=".55" stroke-linecap="round"/>`;
         });
