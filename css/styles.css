@@ -1488,6 +1488,14 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 .data-table td:first-child { color: var(--ink); font-weight: 450; }
 .data-table td.is-muted { color: var(--faint); font-weight: 500; }
 .data-table tr.is-empty td { color: var(--faint); }
+.data-table .cell-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--faint);
+  letter-spacing: -.01em;
+}
 .date-short { display: none; }
 .table-row-ok td:nth-child(2)::after { content: ''; }
 .tag {
@@ -2173,7 +2181,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 .chart-detail--roomy.is-hint { margin-top: 0; padding-top: 8px; border-top: 0; }
 
 /* 툴팁 — 여러 줄 정보 */
-.chart-tip { white-space: normal; max-width: min(250px, 72vw); }
+.chart-tip { white-space: normal; width: max-content; max-width: min(250px, 72vw); }
 .chart-tip > span { display: block; }
 .chart-tip__note { color: var(--tip-muted); }
 .chart-tip__hint { margin-top: 3px; font-size: 12px; color: var(--tip-accent); }
