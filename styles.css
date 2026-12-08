@@ -1488,6 +1488,14 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 .data-table td:first-child { color: var(--ink); font-weight: 450; }
 .data-table td.is-muted { color: var(--faint); font-weight: 500; }
 .data-table tr.is-empty td { color: var(--faint); }
+.data-table .cell-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--faint);
+  letter-spacing: -.01em;
+}
 .date-short { display: none; }
 .table-row-ok td:nth-child(2)::after { content: ''; }
 .tag {
@@ -1791,6 +1799,20 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 .sync-state { font-size: 13.5px; font-weight: 400; color: var(--muted); letter-spacing: -.01em; padding: 2px 2px; }
 .sync-state.is-error { color: var(--danger); }
 .sync-state.is-ok { color: var(--mint-600); }
+
+/* 저장된 Firebase 설정 — 입력란에 원문(apiKey) 대신 가림 표시만 보여준다 (v1.4.1) */
+.saved-config {
+  display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap;
+  padding: 10px 12px; border-radius: 12px;
+  background: var(--bg); border: 1px solid var(--line-soft);
+}
+.saved-config__mask { font-size: 15px; letter-spacing: 2.5px; color: var(--ink-2); line-height: 1; }
+.saved-config__note { flex: 1; min-width: 130px; font-size: 13px; color: var(--muted); letter-spacing: -.01em; }
+.saved-config__note #fbSavedProject { color: var(--ink-2); }
+.saved-config .btn { margin-left: auto; }
+
+/* 저장된 설정을 쓰는 동안 구성 입력란은 가림 안내를 보여준다 */
+.textarea.is-masked { color: var(--muted); letter-spacing: .04em; }
 
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .app-meta { margin-top: 8px; color: #B6C2D2; }
@@ -2159,7 +2181,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 .chart-detail--roomy.is-hint { margin-top: 0; padding-top: 8px; border-top: 0; }
 
 /* 툴팁 — 여러 줄 정보 */
-.chart-tip { white-space: normal; max-width: min(250px, 72vw); }
+.chart-tip { white-space: normal; width: max-content; max-width: min(250px, 72vw); }
 .chart-tip > span { display: block; }
 .chart-tip__note { color: var(--tip-muted); }
 .chart-tip__hint { margin-top: 3px; font-size: 12px; color: var(--tip-accent); }

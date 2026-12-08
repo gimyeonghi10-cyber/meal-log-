@@ -61,6 +61,11 @@
   const $ = U.$;
   const $$ = U.$$;
 
+  /* Firebase 설정 입력란 — 저장된 원문 대신 가림 안내를 보여준다 (v1.4.1) */
+  const FB_PLACEHOLDER_EMPTY = $('#fbConfig') ? $('#fbConfig').getAttribute('placeholder') : '';
+  const FB_PLACEHOLDER_MASKED = '•••••••• (저장된 설정 사용 중 · 새 값을 붙여넣어 바꿀 수 있어요)';
+  let fbEditorOpen = false;
+
   /* ============================================================== render */
 
   function render(change) {
@@ -678,28 +683,40 @@
         };
       });
     } else {
-      // 1월 1일 ~ 12월 31일 하루 단위 + 월 구분선
-      points = daily.map((d, i) => {
-        const dt = U.parseISO(d.date);
-        const dom = dt.getDate();
-        const monthStart = dom === 1;
-        return {
-          date: d.date,
-          label: String(dom),
-          tickText: monthStart ? `${dt.getMonth() + 1}월` : '',
-          tick: monthStart,
-          full: U.fmtFull(d.date),
-          short: `${dt.getMonth() + 1}/${dom}`,
-          ratio: nDays > 1 ? i / (nDays - 1) : 0.5,
-          kcal: d.kcal,
-          weight: d.weight,
-          count: d.meals,
-          note: d.note,
-        };
-      });
-      for (let m = 1; m < 12; m++) {
-        const idx = days.indexOf(U.iso(new Date(Number(start.slice(0, 4)), m, 1)));
-        if (idx > 0) dividers.push({ ratio: idx / (nDays - 1) });
+      // 연간 — 1월~12월을 같은 폭의 12칸에 놓고, 각 칸은 그 달의 '평균'을 보여 준다 (v1.4.2)
+      // 하루하루 365개 점은 뭉개져서 읽기 어려우므로, 월별 평균 12개 점으로 되돌린다.
+      const year = Number(start.slice(0, 4));
+      points = [];
+      for (let m = 1; m <= 12; m++) {
+        const monthDays = daily.filter((d) => U.parseISO(d.date).getMonth() === m - 1);
+        const kcalD = monthDays.filter((d) => d.kcal);
+        const weightD = monthDays.filter((d) => d.weight != null);
+        const okD = kcalD.filter((d) => d.kcal <= goal).length;
+        const avgKcal = kcalD.length
+          ? Math.round(kcalD.reduce((a, b) => a + b.kcal, 0) / kcalD.length)
+          : null;
+        const avgWeight = weightD.length
+          ? Math.round((weightD.reduce((a, b) => a + b.weight, 0) / weightD.length) * 10) / 10
+          : null;
+        points.push({
+          kind: 'month',
+          month: m,
+          year,
+          date: U.iso(new Date(year, m - 1, 1)),
+          label: `${m}월`,
+          tickText: `${m}월`,
+          tick: true,
+          full: `${year}년 ${m}월`,
+          short: `${m}월`,
+          ratio: (m - 0.5) / 12,
+          kcal: avgKcal,
+          weight: avgWeight,
+          count: kcalD.length,        // 섭취를 기록한 날 수
+          weightCount: weightD.length,
+          okDays: okD,
+          overDays: kcalD.length - okD,
+          note: '',
+        });
       }
     }
 
@@ -789,15 +806,49 @@
     if (!p) {
       host.hidden = false;
       host.classList.add('is-hint');
-      host.innerHTML = '<span class="chart-detail__hint">그래프의 점을 누르면 그날의 섭취 칼로리·목표 대비·몸무게·메모가 여기에 보여요.</span>';
+      host.innerHTML = s.range === 'year'
+        ? '<span class="chart-detail__hint">그래프의 점을 누르면 그달의 평균 섭취·평균 몸무게·기록 일수가 여기에 보여요.</span>'
+        : '<span class="chart-detail__hint">그래프의 점을 누르면 그날의 섭취 칼로리·목표 대비·몸무게·메모가 여기에 보여요.</span>';
       return;
     }
     host.hidden = false;
     host.classList.remove('is-hint');
-    host.innerHTML = chartDetailHTML(p, s);
+    host.innerHTML = p.kind === 'month' ? chartMonthDetailHTML(p, s) : chartDetailHTML(p, s);
     host.querySelectorAll('[data-goto-day]').forEach((b) => {
       b.addEventListener('click', () => goToDay(b.dataset.gotoDay));
     });
+    host.querySelectorAll('[data-goto-month]').forEach((b) => {
+      b.addEventListener('click', () => goToMonth(b.dataset.gotoMonth));
+    });
+  }
+
+  /** 연간 보기에서 고른 달 — 그달의 평균 요약 (v1.4.2) */
+  function chartMonthDetailHTML(p, s) {
+    const goal = s.goal;
+    const diff = p.kcal == null ? null : p.kcal - goal;
+    const diffText = diff == null ? '—' : diff === 0 ? '목표와 같음' : `${diff > 0 ? '+' : '−'}${U.num(Math.abs(diff))} kcal`;
+    const diffCls = diff == null ? '' : diff > 0 ? 'is-over' : 'is-under';
+    const tag = p.kcal == null
+      ? '<span class="tag tag--none">기록 없음</span>'
+      : p.kcal <= goal ? '<span class="tag tag--ok">평균 목표 이내</span>' : '<span class="tag tag--over">평균 목표 초과</span>';
+    const parts = [];
+    if (p.count) parts.push(`${p.count}일 기록`);
+    if (p.weightCount) parts.push(`몸무게 ${p.weightCount}일`);
+    if (p.count) parts.push(`목표 이내 ${p.okDays}일`);
+    return `
+      <div class="chart-detail__head">
+        <strong class="chart-detail__date">${U.esc(p.full)}</strong>
+        ${tag}
+        <span class="spacer"></span>
+        <button class="btn btn--primary btn--sm" type="button" data-goto-month="${p.date}">${p.month}월 자세히 보기</button>
+      </div>
+      <div class="chart-detail__stats">
+        <div class="chart-detail__cell"><span>평균 섭취</span><b>${p.kcal == null ? '—' : `${U.num(p.kcal)}<small>kcal</small>`}</b></div>
+        <div class="chart-detail__cell"><span>목표 대비</span><b class="${diffCls}">${diffText}</b></div>
+        <div class="chart-detail__cell"><span>평균 몸무게</span><b>${p.weight == null ? '—' : `${U.kg(p.weight)}<small>kg</small>`}</b></div>
+        <div class="chart-detail__cell"><span>기록</span><b>${p.count ? `${p.count}<small>일</small>` : '—'}</b></div>
+      </div>
+      <p class="chart-detail__memo ${parts.length ? '' : 'is-empty'}"><span>요약</span>${parts.length ? parts.join(' · ') : '이 달에는 기록이 없어요.'}</p>`;
   }
 
   function pickStatsDay(date) {
@@ -888,7 +939,7 @@
       ? `일별 기록 · ${U.fmtFull(start)} – ${U.fmtFull(end)}`
       : range === 'month'
         ? `일별 기록 · 1일부터 말일까지 · 점을 눌러 그날 상태를 확인하세요`
-        : `일별 추이 · 월 구분선과 함께 기록이 있는 날을 이어 봅니다`;
+        : `월별 평균 · 1월부터 12월까지 · 점을 눌러 그달 요약을 확인하세요`;
 
     // 요약 카드
     const change = s.weightChange;
@@ -919,14 +970,43 @@
     syncRangeSegs();
     if (!$('#chartModal').hidden) renderChartModal(s);
 
-    // 표 — 주간·월간은 날짜별, 연간은 기록이 있는 날만 (365줄은 너무 길어서)
+    // 표 — 주간·월간은 날짜별, 연간은 1월~12월 월별 평균 (v1.4.2)
     const tbody = $('#dataTable tbody');
-    const rows = range === 'year'
-      ? s.points.filter((p) => p.kcal != null || p.weight != null || (p.note || '').trim())
-      : s.points;
+    const rows = s.points;
     $('#tableMeta').textContent = range === 'week' ? '일별'
       : range === 'month' ? '일별'
-        : rows.length ? `기록한 날 ${rows.length}일` : '기록 없음';
+        : '월별 평균';
+    // 연간은 머리글도 '월 / 평균 섭취 / 목표 / 평균 체중 / 상태'로 바꾼다
+    const head = document.querySelector('#dataTable thead tr');
+    if (head) {
+      const heads = range === 'year'
+        ? ['월', '평균 섭취', '목표', '평균 체중', '상태']
+        : ['날짜', '섭취', '목표', '몸무게', '기록'];
+      Array.prototype.forEach.call(head.children, (th, i) => {
+        if (heads[i]) th.textContent = heads[i];
+      });
+    }
+    if (range === 'year') {
+      if (!rows.some((p) => p.kcal != null || p.weight != null)) {
+        tbody.innerHTML = '<tr><td colspan="5" class="is-muted" style="text-align:center;padding:22px 0">이 해에는 기록이 없어요</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map((p) => {
+        const kcalN = p.count || 0;
+        const weightN = p.weightCount || 0;
+        const status = !kcalN
+          ? `<span class="tag tag--none">기록 없음</span>${weightN ? `<span class="cell-note">몸무게 ${weightN}일</span>` : ''}`
+          : `${p.kcal <= s.goal ? '<span class="tag tag--ok">이내</span>' : '<span class="tag tag--over">초과</span>'}${p.okDays < kcalN ? `<span class="cell-note">${kcalN}일 중 ${p.okDays}일 이내</span>` : `<span class="cell-note">${kcalN}일 모두 이내</span>`}`;
+        return `<tr>
+          <td>${U.esc(p.label)}</td>
+          <td class="${p.kcal == null ? 'is-muted' : ''}">${p.kcal == null ? '—' : U.num(p.kcal)}</td>
+          <td class="is-muted">${U.num(s.goal)}</td>
+          <td class="${p.weight == null ? 'is-muted' : ''}">${p.weight == null ? '—' : p.weight.toFixed(1) + ' kg'}</td>
+          <td>${status}</td>
+        </tr>`;
+      }).join('');
+      return;
+    }
     if (!rows.length) {
       tbody.innerHTML = '<tr><td colspan="5" class="is-muted" style="text-align:center;padding:22px 0">이 기간에는 기록이 없어요</td></tr>';
       return;
@@ -961,6 +1041,7 @@
   function closeModal(id) {
     const el = typeof id === 'string' ? document.getElementById(id) : id;
     if (!el) return;
+    if (el.id === 'settingsModal') resetFbConfigEditor();
     el.hidden = true;
     if (!document.querySelector('.modal:not([hidden])')) document.body.style.overflow = '';
   }
@@ -1287,6 +1368,21 @@
     closeMonthPicker();
     closeAllModals();
     switchTab('record');
+  }
+
+  /** 연간 보기에서 고른 달로 — 그달의 월간 보기(일별)로 넘어간다 (v1.4.2) */
+  function goToMonth(iso) {
+    if (!iso) return;
+    const d = U.parseISO(iso);
+    state.statsRange = 'month';
+    state.statsAnchor = U.iso(new Date(d.getFullYear(), d.getMonth(), 1));
+    state.statsPick = null;
+    closeMonthPicker();
+    if (document.getElementById('chartModal') && !document.getElementById('chartModal').hidden) closeModal('chartModal');
+    if (state.tab !== 'stats') switchTab('stats');
+    syncRangeSegs();
+    renderStats();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   /* --------------------------------------------------- 연도·월 빠른 선택 */
@@ -1828,10 +1924,21 @@
 
     // Firebase
     $('#btnConnect').addEventListener('click', connectFirebase);
+    $('#btnEditConfig').addEventListener('click', () => {
+      fbEditorOpen = true;
+      const ta = $('#fbConfig');
+      ta.value = '';                       // 저장된 원문은 채우지 않는다
+      renderSettings(true);
+      ta.focus();
+    });
+    $('#fbConfig').addEventListener('input', () => {
+      $('#fbConfig').classList.toggle('is-masked', !$('#fbConfig').value.trim() && !!Sync.getConfig());
+    });
     $('#btnPasteConfig').addEventListener('click', async () => {
       try {
         const text = await navigator.clipboard.readText();
         $('#fbConfig').value = text;
+        $('#fbConfig').classList.remove('is-masked');
         U.toast('클립보드에서 붙여넣었어요');
       } catch (e) {
         U.toast('브라우저가 붙여넣기를 막았어요. 직접 붙여넣어 주세요.', 'warn');
@@ -1851,6 +1958,7 @@
     $('#btnForgetConfig').addEventListener('click', async () => {
       if (!window.confirm('이 기기에서 Firebase 연결을 해제할까요?\n로컬 기록은 그대로 남습니다.')) return;
       await Sync.disconnect();
+      resetFbConfigEditor();
       U.toast('연결을 해제했어요');
       renderSettings(true);
     });
@@ -1907,19 +2015,49 @@
   async function connectFirebase() {
     const errBox = $('#fbError');
     errBox.hidden = true;
-    const text = $('#fbConfig').value.trim();
+    const ta = $('#fbConfig');
+    const text = ta.value.trim();
+    const saved = Sync.getConfig();
+
+    // 저장된 설정이 있는데 새 값을 붙여넣지 않았다 → 기존 설정을 덮어쓰지 않는다
+    if (!text && saved) {
+      fbEditorOpen = false;
+      renderSettings(true);
+      if (Sync.status === 'error' || Sync.status === 'local') {
+        try {
+          await Sync.connect(saved, { silent: true });
+          U.toast('저장된 설정으로 다시 연결했어요');
+        } catch (e) {
+          U.toast('연결에 실패했어요. 저장된 설정은 그대로 두었습니다.', 'warn');
+        }
+        renderSettings(true);
+      } else {
+        U.toast('저장된 설정을 그대로 사용하고 있어요');
+      }
+      return;
+    }
+
     try {
       await Sync.connect(text);
-      const cfg = Sync.getConfig();
+      ta.value = '';
+      ta.classList.remove('is-masked');
+      fbEditorOpen = false;
       U.toast('Firebase에 연결했어요');
       renderSettings(true);
       if (!Sync.isSignedIn()) {
         U.toast('이제 Google로 로그인해 주세요', undefined);
       }
     } catch (e) {
+      // 설정 자체는 이미 보관됐을 수 있다 — 입력란의 원문은 지우고 가림 표시로 돌린다
+      if (Sync.status === 'error' && Sync.getConfig()) {
+        ta.value = '';
+        ta.classList.remove('is-masked');
+        fbEditorOpen = true;
+      }
       errBox.hidden = false;
       errBox.textContent = e && e.message ? e.message : '연결에 실패했어요.';
       errBox.className = 'helper helper--tight is-error';
+      renderSettings(true);
       console.warn(e);
     }
   }
@@ -1941,6 +2079,18 @@
     renderSettings(true);
   }
 
+  /** 설정 모달을 닫을 때 입력란에 남은 원문·오류 문구를 지운다 */
+  function resetFbConfigEditor() {
+    fbEditorOpen = false;
+    const ta = $('#fbConfig');
+    if (ta && Sync.getConfig()) {
+      ta.value = '';
+      ta.classList.remove('is-masked');
+    }
+    const errBox = $('#fbError');
+    if (errBox) { errBox.hidden = true; errBox.textContent = ''; }
+  }
+
   function renderSettings(force) {
     const modal = $('#settingsModal');
     if (!modal) return;
@@ -1960,7 +2110,20 @@
     const cfg = Sync.getConfig();
     const connected = !!cfg && (Sync.status === 'online' || Sync.status === 'signedout' || Sync.status === 'connecting' || Sync.status === 'error');
     $('#fbConnected').hidden = !connected;
-    $('#fbDisconnected').hidden = connected;
+    $('#fbSavedConfig').hidden = !cfg;
+    $('#fbDisconnected').hidden = connected && !fbEditorOpen;
+    $('#btnEditConfig').hidden = fbEditorOpen;
+
+    const ta = $('#fbConfig');
+    if (cfg) {
+      $('#fbSavedProject').textContent = cfg.projectId ? `프로젝트 ${cfg.projectId}` : '저장된 설정';
+      ta.placeholder = FB_PLACEHOLDER_MASKED;
+      $('#fbConfigLabel').textContent = 'Firebase 구성(JSON) — 새 값으로 바꾸기';
+    } else {
+      ta.placeholder = FB_PLACEHOLDER_EMPTY;
+      $('#fbConfigLabel').textContent = 'Firebase 구성(JSON)';
+    }
+    ta.classList.toggle('is-masked', !!cfg && !ta.value);
 
     if (connected) {
       const user = Sync.user;
@@ -1999,8 +2162,6 @@
           ? `실시간 동기화 중 · 이 기기 기록 ${dayCount}일`
           : Sync.status === 'connecting' ? '연결하는 중…' : 'Google 로그인 후 동기화가 시작됩니다.';
       $('#btnSyncNow').disabled = !user;
-    } else {
-      if (!$('#fbConfig').value && cfg) $('#fbConfig').value = JSON.stringify(cfg, null, 2);
     }
 
     const meta = Store.state.meta || {};
@@ -2103,7 +2264,7 @@
     // 설정 화면의 사전 권수를 실제 데이터에 맞춘다
     if (FOOD_DB) {
       const meta = document.querySelector('.app-meta');
-      if (meta) meta.textContent = `식사일지 v1.4.0 · 한국 음식 칼로리 사전 ${FOOD_DB.count}종 · 화이트/카키/네이비 테마 · 로컬 저장 + Firebase 선택 동기화`;
+      if (meta) meta.textContent = `식사일지 v1.4.2 · 한국 음식 칼로리 사전 ${FOOD_DB.count}종 · 화이트/카키/네이비 테마 · 로컬 저장 + Firebase 선택 동기화`;
     }
 
     Store.subscribe((s, change) => {
